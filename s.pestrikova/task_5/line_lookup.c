@@ -1,0 +1,130 @@
+#include <stdio.h>        // printf, fprintf, scanf
+#include <stdlib.h>       // malloc, realloc, free, exit
+#include <unistd.h>       // read, lseek, close
+#include <fcntl.h>        // open, O_RDONLY
+
+typedef struct {
+    long offset;   // Позиция начала строки в файле (байт от начала)
+    int length;    // Длина строки (количество символов)
+} LineInfo;
+
+enum { buf_size = 4096 };
+
+static LineInfo* add_LineInfo(LineInfo *arr, int *num_lines, int *capacity, long new_offset, int new_length) {
+    if (*num_lines >= *capacity) {
+        *capacity *= 2;
+        LineInfo *temp = realloc(arr, (*capacity) * sizeof(*arr));
+        if (temp == NULL) {
+            fprintf(stderr, "Memory allocation failed\n");
+            exit(1);
+        }
+        arr = temp;
+    }
+
+    arr[*num_lines].offset = new_offset;
+    arr[*num_lines].length = new_length;
+    (*num_lines)++;
+    
+    return arr;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        printf("Usage: %s <filename>\n", argv[0]);
+        return 1;
+    }
+
+    char buf[buf_size];
+    int num_lines = 0, capacity = 10;
+    LineInfo *arr = malloc(sizeof(*arr) * capacity);
+    if (arr == NULL) {
+       printf("Initial memory allocation failed\n");
+       return 1;
+    }
+
+    int fd = open(argv[1], O_RDONLY);
+    int r;
+    if (fd == -1) {
+        printf("Error opening file.\n");
+        free(arr);
+        return 1;
+    }
+
+    long current_pos = 0;
+    long line_start = 0;
+
+    r = read(fd, buf, buf_size);
+    while(r > 0) {
+        for (int i = 0; i < r; i++) {
+            if (buf[i] == '\n') {
+                int line_length = (current_pos + i) - line_start + 1;
+                arr = add_LineInfo(arr, &num_lines, &capacity, line_start, line_length);
+                line_start = current_pos + i + 1;
+            }
+        }
+        current_pos += r;
+        
+        r = read(fd, buf, buf_size); 
+    }
+
+    if (current_pos > line_start) {
+        int line_length = current_pos - line_start;
+        arr = add_LineInfo(arr, &num_lines, &capacity, line_start, line_length);
+    }
+
+    printf("Debug: Line Table\n");
+    for (int i = 0; i < num_lines; i++) {
+        printf("Line %d: Offset = %ld, Length = %d\n", i + 1, arr[i].offset, arr[i].length);
+    }
+    printf("\n");
+
+    int target_line;
+    while (1) {
+        printf("Enter line number (0 to quit): ");
+        if (scanf("%d", &target_line) != 1) {
+            while (getchar() != '\n'); 
+            continue;
+        }
+        if (target_line == 0) {
+            break;
+        }
+
+        if (target_line < 1 || target_line > num_lines) {
+            printf("Error: Line number out of range (1-%d)\n", num_lines);
+            continue;
+        }
+
+        int idx = target_line - 1;
+        long offset = arr[idx].offset;
+        int length = arr[idx].length;
+
+        int ls = lseek(fd, offset, SEEK_SET);
+        if (ls == -1) {
+            printf("lseek failed\n");
+            continue;
+        }
+
+
+        char *line_buf = malloc(length + 1);
+        if (line_buf == NULL) {
+            printf("Memory allocation failed for line buffer\n");
+            continue;
+        }
+
+        ssize_t bytes_read = read(fd, line_buf, length);
+        if (bytes_read == -1) {
+            printf("read failed");
+            free(line_buf);
+            continue;
+        }
+        line_buf[length] = '\0';
+
+        printf("%s", line_buf);
+        free(line_buf);
+    }
+
+    close(fd);
+    free(arr);
+    return 0;
+}
